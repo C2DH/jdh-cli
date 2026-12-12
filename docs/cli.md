@@ -52,6 +52,19 @@ The last step sets the article's DOI and URL in `_improved/myst.yml`. The JDH ar
 | DOI   | `project.doi`        | `--doi` (no lookup), else the JDH API (`/api/articles/<id>/?format=json`): `citation.URL`, else the `doi` field |
 | URL   | `project.social.url` | `--url`, then `https://journalofdigitalhistory.org/en/article/<id>`                                             |
 
+**One request per article, and jdh-cli identifies itself.** The lookup runs only when the
+DOI, date, licence or issue is still missing, so a workdir that already has them makes no
+request at all, and a fresh clone makes exactly one. Every request carries:
+
+```
+User-Agent: JDH-CLI/<version> (+https://github.com/curvenote/jdh-cli) Node/<node version>
+```
+
+RFC 9110 lists products in decreasing order of significance, so ours leads and the platform
+follows; the `(+URL)` comment says where to find us. This lets JDH tell our lookups apart
+from browser traffic in their logs. The version is the one `jdh-cli --version` prints, from
+`src/version.ts`. Nothing in the header identifies the machine or the person running the build.
+
 The API's `doi` field holds the manuscript id (`10.1515/JDH.2023.0020.R2`), not the registered DOI. jdh-cli prefers the doi.org link in `citation.URL`; failing that, it converts the manuscript id (`→ 10.1515/jdh-2023-0020`) and prints a note to check that the DOI resolves.
 
 When no DOI can be found, the step prints one warning saying why, and the build goes on without a DOI (the PDF shows "DOI unknown"):
@@ -140,6 +153,8 @@ jdh-cli build --template /path/to/jdh-typst-template
 jdh-cli build --template https://github.com/curvenote/jdh-typst-template/archive/refs/tags/v0.1.0.zip
 jdh-cli build --figure-placement auto
 jdh-cli build --preprint
+jdh-cli build --no-hyphenate
+jdh-cli build --lang fr
 ```
 
 Requires a prior `improve` run, the [MyST CLI](https://mystmd.org), and [Typst](https://typst.app) on the PATH (MyST runs `typst compile`). `build` checks both first (`src/engine/toolchain.ts`). A missing tool stops the build with install instructions; a version outside the tested range gets a warning. Supported: mystmd >= 1.10, Typst 0.15.x. The versions used are printed as `Toolchain: …`. By default the template is `jdh-typst-template` checked out next to jdh-cli; `--template` overrides it with another path (relative to the workdir unless absolute) or a zip URL such as a GitHub release. Before building, the workdir's PDF export is pointed at that template, so article repos never hard-code its location.
@@ -172,6 +187,34 @@ Citations and references use Typst's built-in APA 7th. `--csl <path>` replaces i
 [CSL](https://citationstyles.org) style file, which drives both the inline citations and
 the reference list (JDH-078). MyST copies the file into the build and rewrites the path,
 so any readable path works. Dropping the flag goes back to the built-in style.
+
+### Hyphenation and language
+
+The body text is justified, and Typst's `hyphenate: auto` hyphenates justified text, so
+**hyphenation is on by default** (JDH-112).
+
+`--no-hyphenate` turns it off: lines then break only between words. Justification is kept,
+so the spacing between words stretches further to fill each line — the usual trade. On a
+60-page article it takes the hyphenated line-endings from 69 to 12, the remaining dozen
+being real hyphens in compound words rather than breaks.
+
+`--lang <code>` sets the article's language: **`en` (default), `fr` or `de`**. These are
+the three the template has been checked against; anything else is rejected rather than
+passed through, because an unsupported code silently falls back to no hyphenation at all.
+
+The language drives two things, not one:
+
+- **Hyphenation patterns.** Break points are language-specific, so the wrong language
+  gives wrong breaks rather than none.
+- **Smart quotes.** `fr` prints « guillemets » and `de` prints „Anführungszeichen" —
+  Typst switches these from the same setting. Set the language to match the prose, not
+  just to move the hyphens.
+
+Both options are written on every build, so a build without them clears what an earlier
+build left behind, and a default build is byte-for-byte what it was before they existed.
+
+One language applies to the whole article. Marking a passage in another language — a
+French block quote inside an English article — is not supported yet (JDH-113).
 
 ### Code appendix
 
