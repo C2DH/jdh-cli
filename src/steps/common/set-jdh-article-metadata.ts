@@ -7,10 +7,21 @@ import { META_JDH_FILE } from '../../init/bundled-assets.js';
 import { resolveGithubFromGit } from '../shared/git.js';
 import { resolveProjectConfigPath } from '../shared/myst-config.js';
 import { parseMarkdownFrontmatter, readYamlDocument, updateYamlFile } from '../shared/yaml-doc.js';
+import version from '../../version.js';
 
 const JDH_API = 'https://journalofdigitalhistory.org/api/articles';
 const JDH_ARTICLE_URL = 'https://journalofdigitalhistory.org/en/article';
 const LOOKUP_TIMEOUT_MS = 15_000;
+
+/**
+ * Identify jdh-cli to the JDH API, so the journal can tell our one lookup per
+ * article apart from browser traffic in their logs. RFC 9110 orders products
+ * by decreasing significance, so ours leads and the platform follows; the
+ * `(+URL)` comment is where to find us. Node's own default is the bare string
+ * `node` and cannot be read back from `fetch`, so we send the whole header.
+ * Nothing here identifies the machine or the person running the build.
+ */
+export const USER_AGENT = `JDH-CLI/${version} (+https://github.com/curvenote/jdh-cli) Node/${process.version}`;
 
 /** JDH article ids are 12 alphanumeric characters, optionally prefixed in repo names (`jdh001-…`). */
 const ARTICLE_ID_RE = /(?:^|-)([A-Za-z0-9]{12})$/;
@@ -114,7 +125,7 @@ async function fetchArticleRecord(
   let res: Response;
   try {
     res = await fetchImpl(url, {
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
       signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
     });
   } catch (err) {
