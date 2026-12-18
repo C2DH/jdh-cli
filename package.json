@@ -1,6 +1,6 @@
 {
   "name": "jdh-cli",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "CLI that converts Jupyter articles from the Journal of Digital History into a MyST project and builds a PDF with Typst.",
   "homepage": "https://github.com/C2DH/jdh-cli#readme",
   "bugs": {

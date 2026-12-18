@@ -7,7 +7,7 @@ export const META_JDH_FILE = 'meta-jdh.yml';
 
 /** Resolve path to the shipped `meta-jdh.yml` template bundled with jdh-cli. */
 export function resolveBundledMetaJdhPath(): string {
-  const entry = process.argv[1] ? path.resolve(process.argv[1]) : null;
+  const entry = process.argv[1] ? fs.realpathSync(process.argv[1]) : null;
   const candidates: string[] = [];
 
   if (entry) {

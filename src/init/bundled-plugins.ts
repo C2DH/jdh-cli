@@ -7,7 +7,7 @@ const PLUGINS_DIR = 'plugins';
 
 /** Resolve the directory containing bundled MyST plugins shipped with jdh-cli. */
 export function resolveBundledPluginsDir(): string {
-  const entry = process.argv[1] ? path.resolve(process.argv[1]) : null;
+  const entry = process.argv[1] ? fs.realpathSync(process.argv[1]) : null;
   const candidates: string[] = [];
 
   if (entry) {
