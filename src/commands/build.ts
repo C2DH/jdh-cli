@@ -60,14 +60,24 @@ export function pointExportsAtTemplate(configPath: string, templateAbs: string):
  * no file is given, so dropping either flag undoes what an earlier build left in the
  * config (JDH-077, JDH-078).
  */
+/** Languages the JDH template has been checked against: Typst has hyphenation patterns and smart quotes for each (JDH-112). */
+export const LANGS = ['en', 'fr', 'de'];
+export const DEFAULT_LANG = 'en';
+
 export function templateExportOptions(
   placement: string,
   preprint: boolean,
   preprintText?: string,
   cslAbs?: string,
+  codeAppendix = false,
+  hyphenate = true,
+  lang = DEFAULT_LANG,
 ): Map<string, string | boolean | null> {
   if (!['none', 'auto'].includes(placement)) {
     throw new CliError(`--figure-placement must be "none" or "auto" (got "${placement}")`);
+  }
+  if (!LANGS.includes(lang)) {
+    throw new CliError(`--lang must be one of ${LANGS.join(', ')} (got "${lang}")`);
   }
   if (preprintText && !preprint)
     throw new CliError('--preprint-text only applies with --preprint.');
@@ -76,6 +86,12 @@ export function templateExportOptions(
     ['preprint', preprint],
     // null removes the option, so dropping --csl goes back to the built-in APA.
     ['csl', cslAbs ?? null],
+    // null removes the option, so a build without --code-appendix leaves the PDF as it was.
+    ['code_appendix', codeAppendix ? true : null],
+    // Both default to the template's own behaviour, so null keeps a default
+    // build byte-for-byte as it was before these options existed.
+    ['hyphenate', hyphenate ? null : false],
+    ['lang', lang === DEFAULT_LANG ? null : lang],
   ]);
   if (preprint && preprintText) options.set('preprint_text', preprintText);
   return options;
@@ -102,6 +118,19 @@ export function addBuildCommand(program: Command): void {
       '--csl <path>',
       "A CSL style file for citations and references, instead of Typst's built-in APA 7th (JDH-078)",
     )
+    .option(
+      '--code-appendix',
+      'Print the "all code" appendix at the end of the PDF (the article must be converted with --code-appendix too)',
+    )
+    .option(
+      '--no-hyphenate',
+      'Do not hyphenate the body text; lines break only between words (JDH-112). Hyphenation is on by default',
+    )
+    .option(
+      '--lang <code>',
+      `Language of the article, for hyphenation patterns and smart quotes: ${LANGS.join(', ')} (JDH-112)`,
+      DEFAULT_LANG,
+    )
     .addHelpText(
       'after',
       `
@@ -113,6 +142,8 @@ Examples:
   $ jdh-cli build --figure-placement auto
   $ jdh-cli build --preprint
   $ jdh-cli build --preprint --preprint-text "ACCEPTED MANUSCRIPT"
+  $ jdh-cli build --no-hyphenate
+  $ jdh-cli build --lang fr
 `,
     )
     .action((opts) => {
@@ -163,7 +194,15 @@ Examples:
         cslAbs = path.resolve(String(opts.csl));
         if (!fileExists(cslAbs)) throw new CliError(`CSL file not found: ${cslAbs}`);
       }
-      const templateOptions = templateExportOptions(placement, preprint, opts.preprintText, cslAbs);
+      const templateOptions = templateExportOptions(
+        placement,
+        preprint,
+        opts.preprintText,
+        cslAbs,
+        opts.codeAppendix === true,
+        opts.hyphenate !== false,
+        String(opts.lang),
+      );
       for (const config of [META_JDH_FILE, path.basename(mystYml)]) {
         pointExportsAtTemplate(path.join(workdirAbs, config), templateAbs);
         pointExportsAtSidebarImages(path.join(workdirAbs, config), templateOptions);

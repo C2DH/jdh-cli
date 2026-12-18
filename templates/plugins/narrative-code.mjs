@@ -4,30 +4,20 @@
  * Wraps eligible block-level `code` nodes with `#narrative-code-block[...]` so
  * jdh-typst-template can render gray full-bleed code (see `jdh.typ`).
  *
- * Eligible code:
- * - Untagged fenced blocks anywhere in the document (except exclusions below)
- * - Blocks tagged `narrative` (same styling; tag is optional explicit intent)
+ * Executable code is grey in **every** layer, hermeneutics included — JDH's rule from the
+ * 20 Nov call (JDH-099), and what their mockups show: the grey block sits inside the
+ * hermeneutics region rather than taking the teal.
+ *
+ * With `--code-appendix`, number-cells.ts puts a `#jdh-code-cell(N)` marker before each body
+ * code cell. The block is then labelled `<jdh-code-N>` after its closing bracket, so the
+ * appendix can link back to it. The marker is the only thing read: no marker, no label.
  *
  * Excluded:
- * - Code inside `block[kind=hermeneutics]` (hermeneutics plugin + template)
+ * - Markdown code (`jdh-markdown-code`), which takes the background of its layer (JDH-100)
  * - Figure boilerplate (`code:fig:*` labels) — removed by hide-figure-code.mjs
  *
  * Refs: https://mystmd.org/guide/javascript-plugins
  */
-
-/** @param {import('myst-common').SelectAll} selectAll */
-function hermeneuticsCodeNodes(selectAll, tree) {
-  try {
-    return new Set(selectAll('block[kind=hermeneutics] code', tree));
-  } catch {
-    const blocks = selectAll('block', tree).filter((n) => n.kind === 'hermeneutics');
-    const codes = [];
-    for (const block of blocks) {
-      codes.push(...selectAll('code', block));
-    }
-    return new Set(codes);
-  }
-}
 
 function isFigureCodeLabel(value) {
   return typeof value === 'string' && value.startsWith('code:fig:');
@@ -42,26 +32,40 @@ function isMarkdownCode(node) {
   return typeof node.class === 'string' && node.class.split(/\s+/).includes('jdh-markdown-code');
 }
 
-/** Walk the tree and wrap eligible block `code` nodes for Typst. */
-function wrapNarrativeCode(tree, utils) {
-  const skip = hermeneuticsCodeNodes(utils.selectAll, tree);
+/** The cell number in a `#jdh-code-cell(N)` marker node, or undefined. */
+function codeCellNumber(node) {
+  const m =
+    node.type === 'raw' &&
+    typeof node.typst === 'string' &&
+    /^\s*#jdh-code-cell\((\d+)\)\s*$/.exec(node.typst);
+  return m ? m[1] : undefined;
+}
 
+/** Walk the tree and wrap eligible block `code` nodes for Typst. */
+function wrapNarrativeCode(tree) {
+  // A marker sits before the cell's fence, possibly outside a directive (hermeneutics) that
+  // holds the code, so it waits here for the next wrapped code node in document order.
+  let pendingNumber;
   /** @param {unknown[]} children */
   function walk(children) {
     for (let i = 0; i < children.length; i++) {
       const node = children[i];
       if (!node || typeof node !== 'object') continue;
 
+      const marked = codeCellNumber(node);
+      if (marked !== undefined) pendingNumber = marked;
+
       if (node.type === 'code') {
-        if (skip.has(node)) continue;
         if (node.data?.narrativeCodeWrapped) continue;
         if (isMarkdownCode(node)) continue;
         if (isFigureCodeLabel(node.identifier) || isFigureCodeLabel(node.label)) continue;
 
         node.data = { ...(node.data ?? {}), narrativeCodeWrapped: true };
+        const label = pendingNumber === undefined ? '' : `#label("jdh-code-${pendingNumber}")`;
+        pendingNumber = undefined;
         children.splice(i, 1, { type: 'raw', typst: '#narrative-code-block[\n' }, node, {
           type: 'raw',
-          typst: '\n]',
+          typst: `\n]${label}`,
         });
         i += 2;
         continue;
@@ -81,8 +85,8 @@ function wrapNarrativeCode(tree, utils) {
 const wrapNarrativeCodeForTypst = {
   name: 'wrap-narrative-code-for-typst',
   stage: 'document',
-  plugin: (_, utils) => (tree) => {
-    wrapNarrativeCode(tree, utils);
+  plugin: () => (tree) => {
+    wrapNarrativeCode(tree);
   },
 };
 

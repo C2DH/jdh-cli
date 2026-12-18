@@ -55,10 +55,21 @@ const hermeneuticsDirective = {
  * Inserts `raw` nodes whose `typst` field `myst-to-typst` writes verbatim
  * (see mystmd `packages/myst-to-typst/src/index.ts`, `raw` handler).
  */
-/** True if `node` holds a fenced code block anywhere inside it. */
+/** A fence an author typed into a markdown cell, marked by the pipeline (JDH-100). */
+function isMarkdownCode(node) {
+  return typeof node?.class === 'string' && node.class.split(/\s+/).includes('jdh-markdown-code');
+}
+
+/**
+ * True if `node` holds an *executed* code block anywhere inside it.
+ *
+ * Markdown code does not count. It carries no margin markers of its own and takes the
+ * background of its layer, so a cell holding one must not break the band — on the website
+ * the region runs straight through it (JDH-100).
+ */
 function hasCode(node) {
   if (!node || typeof node !== 'object') return false;
-  if (node.type === 'code') return true;
+  if (node.type === 'code') return !isMarkdownCode(node);
   return Array.isArray(node.children) && node.children.some(hasCode);
 }
 
@@ -76,12 +87,73 @@ function joinable(node) {
  *
  * The tag is not applied consistently in the sources: 6ig87tC5GKjQ has five figures
  * sitting untagged between tagged cells, which split one run into several and left the
- * figures outside the band. On the website the region is continuous and paints them too.
+ * figures outside the band. JDH want a figure to take the layer it sits in, so the run
+ * reaches over it and the band stays continuous. The PDF also has no equivalent of the
+ * website's `data` layer, so a figure's output has to take teal or white either way.
+ *
+ * A dialogue is not media (JDH-109). On journalofdigitalhistory.org a dialogue cell
+ * carries its own layer class — the Termime/Aura dialogue in 6ig87tC5GKjQ is
+ * `ArticleCell narrative`, white, while the dialogue before it is `ArticleCell
+ * hermeneutics`, teal. A dialogue is a primary source in its own right, not an
+ * illustration the surrounding prose refers to, so it must not be swallowed by a
+ * neighbouring run.
  */
-const BRIDGEABLE = new Set(['image', 'figure', 'container', 'table']);
+const MEDIA = new Set(['image', 'figure', 'container', 'table']);
 
-function bridgeable(node) {
-  return BRIDGEABLE.has(node?.type);
+function media(node, bridgeMedia) {
+  // JDH-109 stands whichever way the switch is set: a dialogue is never bridged over.
+  if (node?.type === 'container' && node.kind === 'dialogue') return false;
+  if (!bridgeMedia) return false;
+  return MEDIA.has(node?.type);
+}
+
+/**
+ * Document marker that turns media bridging off (`--no-bridge-media`, JDH-092).
+ *
+ * A MyST plugin cannot read the CLI's options — myst calls the attacher as
+ * `plugin(undefined, {select, selectAll})` and the vfile carries only `.path` — so the
+ * switch travels through the document itself, the way `#jdh-code-cell(N)` does. Bridging
+ * is on by default, so `bridge-media.ts` writes the marker only when it is turned off and
+ * a build with no new flags is byte-identical to before.
+ */
+const NO_BRIDGE_MEDIA = /^\s*#jdh-no-bridge-media\b/;
+
+/**
+ * Take the marker out of the tree, returning whether it was there.
+ *
+ * The scan is a full recursive pass of its own, run before any hermeneutics block is
+ * bracketed: the sequence `walk` below stops at every `block`, and a marker written into
+ * `article.md` lands inside one, so folding the two together would miss it.
+ *
+ * The node must go: `jdh-typst-template` has no `#jdh-no-bridge-media` function, so
+ * anything left behind would reach Typst and fail the build.
+ */
+function takeNoBridgeMarker(node) {
+  let found = false;
+  if (!node || typeof node !== 'object' || !Array.isArray(node.children)) return false;
+  node.children = node.children.filter((child) => {
+    if (child?.type === 'raw' && NO_BRIDGE_MEDIA.test(child.typst ?? child.value ?? '')) {
+      found = true;
+      return false;
+    }
+    if (takeNoBridgeMarker(child)) found = true;
+    return true;
+  });
+  return found;
+}
+
+/**
+ * A hermeneutics cell whose whole content is executable code.
+ *
+ * Executable code is grey in every layer (JDH-099), and narrative-code.mjs gives it that
+ * grey block. Wrapping it in `#hermeneutics-block[…]` as well would frame the grey in
+ * teal, which is not what JDH's mockup shows — there the grey block sits on its own, with
+ * the teal region resuming after it. So these emit no hermeneutics wrapper at all.
+ */
+function codeOnly(node) {
+  if (node?.type !== 'block' || node.kind !== 'hermeneutics') return false;
+  const content = (node.children ?? []).filter((n) => !ignorable(n));
+  return content.length > 0 && content.every((n) => n.type === 'code' && !isMarkdownCode(n));
 }
 
 /** Markup that carries no content of its own and never ends a run. */
@@ -106,21 +178,29 @@ function spanTo(sequence, i, step) {
 /**
  * Whether a run should reach across this span.
  *
- * Media bridges, and so does the loose text and line breaks that follow it — a figure's
- * caption arrives that way and belongs to the figure. Prose does not bridge: the same
- * article has a paragraph between two tagged cells, and which layer a piece of *writing*
- * belongs to is an editorial question, not something to infer from its neighbours.
- * Guessing wrong paints narrative text teal, which is far more visible than a figure
- * sitting outside the band.
+ * Judged a whole cell at a time, which is the unit the tags and the website both work in.
+ * A cell of media bridges — its caption rides inside the figure's own `container`, so it
+ * comes along. A cell holding a `heading` or a `paragraph` does not: which layer a piece
+ * of *writing* belongs to is an editorial question, not something to infer from its
+ * neighbours, and guessing wrong paints narrative text teal.
+ *
+ * Deciding per cell rather than per leaf is what makes that distinction possible at all.
+ * Flattening put a heading, a paragraph and a figure's caption in the sequence as the
+ * same bare `text`, so the rule could not be enforced however it was phrased.
  *
  * The span is always read in document order, so the block on each side of it agrees and
  * the Typst brackets stay balanced.
  */
-function spanBridges(span) {
-  const content = span.filter((n) => !ignorable(n));
-  if (!content.length) return true;
-  if (!bridgeable(content[0])) return false;
-  return content.every((n) => bridgeable(n) || n.type === 'text' || n.type === 'break');
+function bridges(node, bridgeMedia) {
+  if (ignorable(node)) return true;
+  if (node?.type !== 'block') return media(node, bridgeMedia);
+  const content = (node.children ?? []).filter((n) => !ignorable(n));
+  // A cell of region markers only is transparent; otherwise every part must be media.
+  return content.every((n) => media(n, bridgeMedia));
+}
+
+function spanBridges(span, bridgeMedia) {
+  return span.every((n) => bridges(n, bridgeMedia));
 }
 
 const wrapHermeneuticsForTypst = {
@@ -131,13 +211,19 @@ const wrapHermeneuticsForTypst = {
     // the first opens `#hermeneutics-block[`, the last closes it, and the cell-number
     // markers between them land inside, so each cell keeps its number. A cell holding
     // code keeps a block of its own (JDH-074).
+    // Read and drop the switch first, so no block is bracketed before it is known.
+    const bridgeMedia = !takeNoBridgeMarker(tree);
     const sequence = [];
     const walk = (node) => {
-      if (node.type === 'block' && node.kind === 'hermeneutics') {
+      if (node.type === 'raw' && /^\s*#jdh-cell\(/.test(node.typst ?? node.value ?? '')) return;
+      // Every notebook cell is a `block`, so the sequence is the cells in document
+      // order. Recursing past them flattened a heading and a paragraph to bare `text`,
+      // which is also how a caption arrives — so the span could not tell writing from a
+      // figure, and the run bridged across a section heading (6ig87tC5GKjQ, cells 77-78).
+      if (node.type === 'block') {
         sequence.push(node);
         return;
       }
-      if (node.type === 'raw' && /^\s*#jdh-cell\(/.test(node.typst ?? node.value ?? '')) return;
       if (node.children) {
         node.children.forEach(walk);
         return;
@@ -148,10 +234,13 @@ const wrapHermeneuticsForTypst = {
     sequence.forEach((node, i) => {
       if (node.kind !== 'hermeneutics' || node.data?.hermeneuticsWrapped) return;
       node.data = { ...(node.data ?? {}), hermeneuticsWrapped: true };
+      if (codeOnly(node)) return;
       const before = spanTo(sequence, i, -1);
       const after = spanTo(sequence, i, 1);
-      const joinedBefore = joinable(node) && joinable(before.block) && spanBridges(before.span);
-      const joinedAfter = joinable(node) && joinable(after.block) && spanBridges(after.span);
+      const joinedBefore =
+        joinable(node) && joinable(before.block) && spanBridges(before.span, bridgeMedia);
+      const joinedAfter =
+        joinable(node) && joinable(after.block) && spanBridges(after.span, bridgeMedia);
       node.children = [
         ...(joinedBefore ? [] : [{ type: 'raw', typst: '#hermeneutics-block[\n' }]),
         ...(node.children ?? []),
