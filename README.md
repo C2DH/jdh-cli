@@ -62,6 +62,27 @@ The DOI comes from the JDH API (`/api/articles/<id>/?format=json`) using the art
 jdh-cli article.md --doi 10.1515/jdh-2025-0002 --url https://journalofdigitalhistory.org/en/article/BHmHNQKJaSWT
 ```
 
+## How to publish on NPM registry ?
+
+### What to do before publishing
+
+1. Commit and push your changes.
+2. Tag your code with Git.
+3. Create the tag on GitHub.
+
+### Publish jdh-cli on NPM registry
+
+4. Build the package on your local repository and then push it with `bun run build`.
+5. Add a NPM user for publishing `npm adduser`, it will ask you to keep going on the browser. You have just to connect in the browser with your credentials.
+6. Then once you are connected on NPM through the browser, in the terminal, do `npm publish`.
+
+See [NPM official documentation](https://docs.npmjs.com/cli/v9/using-npm/developers#before-publishing-make-sure-your-package-installs-and-works).
+
+Extra command lines :
+
+- `npm version patch --no-git-tag-version`: will patch the package.json even if git is not updated.
+- `npm view jdh-cli version` : check the version published on NPM sometimes, NPM takes few minutes to update their mirrors.
+
 ## What jdh-cli supplies
 
 A plain JDH article repo is enough. In `_improved/`, jdh-cli adds:
